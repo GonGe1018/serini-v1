@@ -2,12 +2,13 @@ import logging
 
 import discord
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from config import bot_settings
 from discord import app_commands
-from registration import CheckApprovalView, PasswordChangeModal, registration_flow
-from report import UpdateReportView, clear_and_send, send_report_to_all
-from schedule import REPORT_SCHEDULE_TEXT, REPORT_TIMES, TIMEZONE, next_report_time
 from shared.database import User, get_session
+
+from config import bot_settings
+from registration import CheckApprovalView, PasswordChangeModal, registration_flow
+from report import ErrorReportView, UpdateReportView, clear_and_send, send_report_to_all
+from schedule import REPORT_SCHEDULE_TEXT, REPORT_TIMES, TIMEZONE, next_report_time
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
@@ -40,9 +41,22 @@ async def cmd_register(interaction: discord.Interaction):
 
 @tree.command(name="clear", description="봇이 보낸 메시지 모두 삭제")
 async def cmd_clear(interaction: discord.Interaction):
+    channel = interaction.channel
+    if (
+        not isinstance(channel, discord.DMChannel)
+        or (channel.recipient is not None and interaction.user.id != channel.recipient.id)
+    ):
+        await interaction.response.send_message("본인의 DM에서만 사용할 수 있습니다.", ephemeral=True)
+        return
+
     await interaction.response.defer(ephemeral=True)
     from report import clear_dm
-    await clear_dm(interaction.channel, client.user.id)
+    try:
+        await clear_dm(channel, client.user.id, full_history=True)
+    except discord.HTTPException:
+        logger.exception("Failed to clear bot messages for user %s", interaction.user.id)
+        await interaction.followup.send("봇 메시지 삭제를 완료하지 못했습니다. 잠시 후 `/clear`를 다시 시도해주세요.", ephemeral=True)
+        return
     await interaction.followup.send("✅ 봇 메시지를 모두 삭제했습니다.", ephemeral=True)
 
 
@@ -202,6 +216,7 @@ async def on_message(message: discord.Message):
 @client.event
 async def on_ready():
     global _ready_fired
+    client.add_view(ErrorReportView())
     client.add_view(UpdateReportView())
     client.add_view(CheckApprovalView())
 
