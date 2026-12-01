@@ -240,11 +240,19 @@ async def _collect_upcoming_events(
     ecampus_pw: str,
 ) -> EventData:
     _ = await page.route("**/*", _route_ecampus_navigation)
-    _ = await page.goto(
+    response = await page.goto(
         ecampus_url("/login/index.php"),
         timeout=_TIMEOUT,
         wait_until="networkidle",
     )
+    if response is None or not response.ok:
+        logger.warning(
+            "ecampus login page unavailable (status=%s)",
+            response.status if response is not None else None,
+        )
+        raise EcampusScrapeError
+    if not is_ecampus_url(page.url):
+        raise EcampusScrapeError
     await page.locator('input[name="username"]').first.fill(ecampus_id)
     await page.locator('input[name="password"]').first.fill(ecampus_pw)
     await page.locator('input[name="loginbutton"]').first.click()
